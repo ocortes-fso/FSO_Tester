@@ -383,6 +383,7 @@ Lidar_f = ttk.Frame(root, padding=PAD)
 Mag_f = ttk.Frame(root, padding=PAD)
 Switch_plate_f = ttk.Frame(root, padding=PAD)
 loom_f = ttk.Frame(root, padding=PAD)
+molex_f = ttk.Frame(root, padding=PAD)      # 6-pin Molex loom (new, not in MasterUI_old)
 Body_f = ttk.Frame(root, padding=PAD)
 Volt_f = ttk.Frame(root, padding=PAD)
 SBUS_f = ttk.Frame(root, padding=PAD)
@@ -395,6 +396,7 @@ A06_f = ttk.Frame(root, padding=(PAD, 4))
 PAGE_TITLES = {
     main: "MAIN MENU", Lidar_f: "LIDAR TEST", Mag_f: "MAGNETOMETER TEST",
     Switch_plate_f: "REAR SWITCH PLATE TEST", loom_f: "LOOM TEST",
+    molex_f: "6-PIN MOLEX LOOM TEST",
     Body_f: "BODY TEST", Volt_f: "VOLTAGE TEST", SBUS_f: "IFV SBUS TEST",
     SBUS_f_INF: "SBUS TEST", Eth_f: "ETHERNET TEST", Arm_f: "ARM TEST",
     PropV2_f: "PROP TEST V2", A06_f: "Cv2_A06 TESTING",
@@ -418,7 +420,7 @@ def _menu_group(col, title):
     ScaledLabel(g, text=title, bootstyle=INFO, font=(None, 16, "bold")).grid(
         row=0, column=0, sticky="w")
     ttk.Separator(g, bootstyle=INFO).grid(row=1, column=0, sticky="ew", pady=(2, 6))
-    weights(g, rows=(2, 3, 4, 5), uniform="menurow")
+    weights(g, rows=(2, 3, 4, 5, 6), uniform="menurow")
     return g
 
 
@@ -433,6 +435,7 @@ b1 = _menu_button(menu_sub, 2, "Lidar Test", M.lidar)
 b4 = _menu_button(menu_sub, 3, "Loom Test", M.loom)
 b2 = _menu_button(menu_sub, 4, "Magnetometer Test", M.mag)
 b3 = _menu_button(menu_sub, 5, "Rear Switch Plate Test", M.switch_plate)
+b_molex = _menu_button(menu_sub, 6, "6-Pin Molex Loom", lambda: molex_open())
 
 menu_build = _menu_group(1, "BUILD TESTING")
 b5 = _menu_button(menu_build, 2, "Body Test", M.body)
@@ -600,6 +603,182 @@ for _r, _b in enumerate((LOOM_START, LOOM_STOP, LOOM_ONCE)):
     _b.grid(row=_r, column=0, sticky="nsew", pady=4)
 
 LOOM_STOP.config(state="disabled")      # nothing running yet
+
+
+# ==========================================================================
+# 6-PIN MOLEX LOOM TEST (new page - lives only here, logic in
+# Subcodes/Molex6_loom_test.py)
+# ==========================================================================
+from Subcodes import Molex6_loom_test as Molex6  # noqa: E402
+
+MOLEX_PERIOD_MS = 2000
+_molex_after_id = None
+_molex_running = False
+
+_SWATCH = {"Yellow": "#ffd400", "Black": "#111111", "Orange": "#fd7e14",
+           "Red": "#dc3545"}
+
+weights(molex_f, rows=(0,))
+molex_f.columnconfigure(0, weight=3, uniform="molexcol")
+molex_f.columnconfigure(1, weight=2, uniform="molexcol")
+
+molex_pins_box = card(molex_f, "CONNECTIONS")
+molex_pins_box.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+molex_pins_box.columnconfigure(2, weight=1)
+
+molex_rows = {}     # pin -> label showing what it is connected to
+for _p in Molex6.PINS:
+    _colour = Molex6.COLOURS[_p]
+    _r = _p - 1
+    molex_pins_box.rowconfigure(_r, weight=1)
+    ScaledLabel(molex_pins_box, text=f"{_p}", bootstyle=INFO,
+                font=(None, 16, "bold")).grid(row=_r, column=0, sticky="w", padx=(4, 6))
+    _sw = ScaledLabel(molex_pins_box, text=f" {_colour}{' GND' if _p in Molex6.GND_PINS else ''} ",
+                      font=(None, 12, "bold"), anchor=CENTER, width=10)
+    _sw.configure(background=_SWATCH[_colour],
+                  foreground="black" if _colour in ("Yellow", "Orange") else "white")
+    _sw.grid(row=_r, column=1, sticky="w", padx=(0, 10))
+    molex_rows[_p] = ScaledLabel(molex_pins_box, text="-", bootstyle=SECONDARY,
+                                 font=(None, 14))
+    molex_rows[_p].grid(row=_r, column=2, sticky="w")
+
+molex_side = ttk.Frame(molex_f)
+molex_side.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+molex_side.columnconfigure(0, weight=1)
+molex_result = ScaledLabel(molex_side, text="Ready to test", bootstyle=PRIMARY,
+                           font=(None, 20, "bold"), justify=CENTER, anchor=CENTER,
+                           wrap=True, wrap_pad=8)
+molex_result.grid(row=0, column=0, sticky="ew", pady=(4, 2))
+molex_detail = ScaledLabel(molex_side, text="", bootstyle=DANGER,
+                           font=(None, 13, "bold"), justify=CENTER, anchor=CENTER,
+                           wrap=True, wrap_pad=8)
+molex_detail.grid(row=1, column=0, sticky="ew", pady=(0, 2))
+molex_note = ScaledLabel(molex_side, text="", bootstyle=SECONDARY,
+                         font=(None, 12, "italic"), justify=CENTER, anchor=CENTER,
+                         wrap=True, wrap_pad=8)
+molex_note.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+
+molex_btns = ttk.Frame(molex_side)
+molex_btns.grid(row=3, column=0, sticky="nsew")
+molex_side.rowconfigure(3, weight=1)
+weights(molex_btns, rows=(0, 1, 2), cols=(0,), uniform="molexbtn")
+
+
+def molex_reset():
+    molex_result.config(text="Ready to test", bootstyle=PRIMARY)
+    molex_detail.config(text="")
+    molex_note.config(text="")
+    for _lbl in molex_rows.values():
+        _lbl.config(text="-", bootstyle=SECONDARY)
+
+
+def molex_show(r):
+    short_pins = {p for pair in r["shorts"] for p in pair}
+    open_pins = {p for pair in r["gnd_open"] for p in pair}
+    for p, others in r["connections"].items():
+        if others:
+            txt = "connected to " + ", ".join(str(o) for o in others)
+        else:
+            txt = "no connection"
+        if p in short_pins:
+            style_ = DANGER
+        elif p in open_pins:
+            style_ = DANGER
+        else:
+            style_ = SUCCESS
+        molex_rows[p].config(text=txt, bootstyle=style_)
+
+    lines = [f"SHORT: {Molex6.pin_name(a)} <-> {Molex6.pin_name(b)}"
+             for a, b in r["shorts"]]
+    lines += [f"OPEN: {Molex6.pin_name(a)} GND not connected to "
+              f"{Molex6.pin_name(b)} GND" for a, b in r["gnd_open"]]
+    molex_detail.config(text="\n".join(lines))
+    if r["passed"]:
+        molex_result.config(text="Pass!", bootstyle=SUCCESS)
+    elif r["shorts"]:
+        n = len(r["shorts"])
+        molex_result.config(text=f"Fail! - {n} short{'s' if n != 1 else ''}",
+                            bootstyle=DANGER)
+    else:
+        molex_result.config(text="Fail! - Pin 2 and Pin 4 not connected",
+                            bootstyle=DANGER)
+
+
+def _molex_run():
+    try:
+        molex_show(Molex6.molex6_loom())
+        return True
+    except Exception as e:
+        print(f"[MOLEX] scan error: {e}")
+        molex_reset()
+        molex_result.config(text="ERROR", bootstyle=DANGER)
+        molex_note.config(text=f"scan failed: {e}")
+        return False
+
+
+def _molex_tick():
+    global _molex_after_id
+    if not _molex_running:
+        return
+    if _molex_run():
+        molex_note.config(text=f"running - refreshing every {MOLEX_PERIOD_MS / 1000:.0f}s")
+    _molex_after_id = root.after(MOLEX_PERIOD_MS, _molex_tick)
+
+
+def molex_start():
+    global _molex_running
+    if _molex_running:
+        return
+    _molex_running = True
+    MOLEX_START.config(state="disabled")
+    MOLEX_STOP.config(state="normal")
+    _molex_tick()
+
+
+def molex_stop():
+    global _molex_after_id, _molex_running
+    if _molex_after_id is not None:
+        root.after_cancel(_molex_after_id)
+        _molex_after_id = None
+    was_running = _molex_running
+    _molex_running = False
+    MOLEX_START.config(state="normal")
+    MOLEX_STOP.config(state="disabled")
+    if was_running:
+        molex_note.config(text="stopped - reading is frozen")
+
+
+def molex_once():
+    molex_stop()
+    if _molex_run():
+        molex_note.config(text="single reading - press Start to keep refreshing")
+
+
+def molex_open():
+    main.pack_forget()
+    home_b.pack(side=BOTTOM, anchor=SW)
+    molex_f.pack(fill=BOTH, expand=TRUE)
+    molex_stop()
+    molex_reset()
+
+
+def _home_with_molex():
+    # MasterUI_old's home() does not know about this page: stop the scan (it
+    # holds gpiochip 4 on every pass) and hide the page before going home.
+    molex_stop()
+    molex_f.pack_forget()
+    M.home()
+
+
+home_b.config(command=_home_with_molex)
+
+MOLEX_START = ttk.Button(molex_btns, text="Start", bootstyle=SUCCESS, command=molex_start)
+MOLEX_STOP = ttk.Button(molex_btns, text="Stop", bootstyle=DANGER, command=molex_stop)
+MOLEX_ONCE = ttk.Button(molex_btns, text="Run Once", bootstyle=SECONDARY, command=molex_once)
+for _r, _b in enumerate((MOLEX_START, MOLEX_STOP, MOLEX_ONCE)):
+    _b.grid(row=_r, column=0, sticky="nsew", pady=4)
+
+MOLEX_STOP.config(state="disabled")
 
 
 # ==========================================================================
