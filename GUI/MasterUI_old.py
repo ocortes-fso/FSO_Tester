@@ -18,7 +18,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 # Spin_test is still imported and still used by the Arm Test page's code, which
 # is kept but no longer reachable from the menu - see the main menu buttons at
 # the bottom of this file.
-from Subcodes import reset, Magnetometer, Lidar, Network_test, Arm_loom_test, Rear_switch_plate_test, Body_Serial_test, PWM_test, SBUS_test, Analog_port_test, Analog, Can_test, INF_SBUS, Spin_test, LED, Precharge, Batt_monitor, Hobbywing_Prop_Test, Manual_PWM_Test
+from Subcodes import reset, Cfg_enable, Magnetometer, Lidar, Network_test, Arm_loom_test, Rear_switch_plate_test, Body_Serial_test, PWM_test, SBUS_test, Analog_port_test, Analog, Can_test, INF_SBUS, Spin_test, LED, Precharge, Batt_monitor, Hobbywing_Prop_Test, Manual_PWM_Test
 #####*****END CHANGES*****#####
 
 mag_after_id = None
@@ -71,12 +71,15 @@ propv2_ui_queue = queue.Queue()
 # --- Body test navigation lock ---
 # The body test reboots the flight controller twice (analog port, then PWM).
 # Walking away mid-reboot leaves the FC half-configured, so navigation is
-# locked until the PWM test returns.
+# locked until the worker has finished - which includes restoring the parameters
+# and putting CFG_ENABLE back to 1.
 body_nav_locked = False
-body_pwm_done = threading.Event()   # set by body_test() the moment run_pwm_test() returns
 body_lock_start = 0
 # Set by body_test when a run stops early, rendered once the lock lifts.
 body_result_note = ""
+# What the current run found CFG_ENABLE to be (a Cfg_enable state), or None if
+# it has not got that far. body_test() uses it to decide what to put back.
+body_cfg_state = None
 # The running worker, so Start can refuse to launch a second one.
 body_thread = None
 
@@ -91,7 +94,10 @@ body_thread = None
 # retries make the worst case about 165 s across the three subcodes, and a
 # ceiling below that would release the lock mid-reboot, which is the exact thing
 # the lock is for. 300 s keeps the margin without being unbounded.
-BODY_LOCK_MAX_S = 300
+#
+# 420 s now that the lock also covers the final parameter restore and the
+# CFG_ENABLE re-lock, which keeps retrying if the link is down.
+BODY_LOCK_MAX_S = 420
 #####*****END CHANGES*****#####
 
 #####*****CHANGES*****#####
@@ -279,6 +285,9 @@ l4 = ttk.Label(body_left_container, text="SERIAL", bootstyle=SECONDARY)
 l4.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
 ls = ttk.Label(body_left_container, text="", bootstyle=SECONDARY, font=(None, 14))
 ls.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
+# Second line under the serial result, so a warning can have its own colour.
+ls_warn = ttk.Label(body_left_container, text="", bootstyle=WARNING, font=(None, 14))
+ls_warn.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
 
 l5 = ttk.Label(body_left_container, text="ANALOG PORT", bootstyle=SECONDARY)
 l5.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
@@ -714,7 +723,8 @@ def start_batt_monitor():
 # The body test reboots the flight controller twice: once in the analog port
 # test and again in the PWM test. If the operator leaves the page mid-reboot
 # the FC is left with the test parameters still written to it, so every way
-# off this page is disabled from Start until the PWM test returns.
+# off this page is disabled from Start until the worker has finished, i.e. until
+# the parameters are restored and CFG_ENABLE is back at 1.
 #
 # The lock is taken by the Start button, not by opening the page - so the
 # Ethernet and SBUS tests are reachable the moment you arrive.
@@ -752,7 +762,7 @@ def body_lock_nav(locked):
     # reasonably assume the GUI has hung.
     if locked:
         lbody_lock.config(
-            text="Test running - navigation locked until the PWM reboot completes",
+            text="Test running - navigation locked until the parameters are restored",
             bootstyle=WARNING,
         )
     elif body_result_note:
@@ -769,6 +779,7 @@ def body_reset_labels():
     # Empty, not "Waiting for heartbeat": nothing is waiting until Start is
     # pressed. body_start() writes that line itself.
     ls.config(text="", bootstyle=SECONDARY, font=(None, 14))
+    ls_warn.config(text="")
     la.config(text="", bootstyle=SECONDARY)
     lcan.config(text="", bootstyle=SECONDARY)
     lpwm.config(text="", bootstyle=SECONDARY)
@@ -784,15 +795,14 @@ def body_start():
     """
     global body_lock_start, body_result_note, body_thread
 
-    # A run can still be finishing reset.run_reset() after the lock lifted, so
-    # check the thread rather than the lock before starting a second one.
+    # The lock can time out with the worker still alive, so check the thread
+    # rather than the lock before starting a second one.
     if body_thread is not None and body_thread.is_alive():
         print("[BODY] already running")
         return
 
     body_result_note = ""
     body_stop.clear()
-    body_pwm_done.clear()
     body_reset_labels()
     ls.config(text="Waiting for heartbeat...", bootstyle=INFO)
 
@@ -835,38 +845,28 @@ def body_stop_test():
 
 def body_nav_watch(t):
     """
-    Release the lock once the PWM test has returned.
+    Release the lock once the worker thread has ended.
 
     Polls from the Tk thread instead of having the worker call back into Tk:
     setting a threading.Event from a worker is safe, calling widget methods
     from one is not.
 
-    Unlocks on ANY of three conditions:
+    Unlocks on EITHER of two conditions:
 
-      * body_pwm_done is set  -> the PWM test returned. The normal case, and
-        the point the lock is actually meant to cover. Note this happens
-        whether the sections PASSed or FAILed - a FAIL result does not stop the
-        run, the next section still reboots the FC, so the lock has to hold
-        until the last reboot is done either way.
-
-      * the thread has died   -> body_test returned early or raised. Without
-        this, a crash anywhere upstream would leave the operator with no way
-        off the page.
+      * the thread has died   -> every way out of body_test() (finished,
+        stopped, failed early, raised) goes through its finally, so by now the
+        parameters are restored and CFG_ENABLE is back at 1. It used to unlock
+        as soon as the PWM test returned, which was before either of those.
 
       * BODY_LOCK_MAX_S elapsed -> the worker is hung. Analog_port_test and
         PWM_test both wait_heartbeat() with no timeout, so an unresponsive
-        flight controller blocks them forever and neither of the conditions
-        above would ever fire. The operator needs to get out and go fix it, so
+        flight controller blocks them forever and the condition above would
+        never fire. The operator needs to get out and go fix it, so
         the lock gives up rather than trapping them in the page.
     """
-    #####*****CHANGES*****#####
-    # After Stop, ignore body_pwm_done: the lock must hold until the worker
-    # has finished restoring the reset.py params, i.e. until the thread dies.
-    pwm_done = body_pwm_done.is_set() and not body_stop.is_set()
-    if pwm_done or not t.is_alive():
+    if not t.is_alive():
         body_lock_nav(False)
         return
-    #####*****END CHANGES*****#####
 
     if time.time() - body_lock_start > BODY_LOCK_MAX_S:
         print(f"[BODY] nav lock released after {BODY_LOCK_MAX_S}s - "
@@ -880,6 +880,36 @@ def body_nav_watch(t):
         return
 
     root.after(300, lambda: body_nav_watch(t))
+
+
+def on_window_close():
+    """
+    Closing the window must not leave the flight controller with CFG_ENABLE = 0.
+
+    The worker is a daemon thread, so it would die with the window. If a run is
+    in progress, ask it to stop and close once it has restored everything.
+    """
+    if body_thread is not None and body_thread.is_alive():
+        body_stop.set()
+        body_stop_test()
+        lbody_lock.config(text="Closing once the parameters are restored...",
+                          bootstyle=WARNING)
+        _close_when_body_done()
+        return
+    root.destroy()
+
+
+def _close_when_body_done():
+    # Same ceiling as the navigation lock: a hung worker must not make the
+    # window impossible to close.
+    hung = time.time() - body_lock_start > BODY_LOCK_MAX_S
+    if body_thread.is_alive() and not hung:
+        root.after(300, _close_when_body_done)
+    else:
+        root.destroy()
+
+
+root.protocol("WM_DELETE_WINDOW", on_window_close)
 #####*****END CHANGES*****#####
 
 
@@ -3157,37 +3187,72 @@ def _analog_board(values):
 #####*****CHANGES*****#####
 def body_test():
     """
-    Worker entry point. Runs the sections, and if the run was stopped early
-    restores the reset.py parameters BEFORE the thread ends.
+    Worker entry point. Runs the sections, then leaves the flight controller as
+    it should be BEFORE the thread ends: reset.py parameters restored if the run
+    was stopped early, and CFG_ENABLE back at 1 however the run ended.
 
-    body_nav_watch() keeps every button locked until this thread has died when
-    a stop was requested, so nothing else on the page can be pressed until the
-    restore below has finished (or failed).
+    body_nav_watch() keeps every button locked until this thread has died, so
+    nothing else on the page can be pressed until that has finished (or failed).
     """
-    global body_result_note
+    global body_result_note, body_cfg_state
+    body_cfg_state = None
     try:
         _body_test_sections()
     finally:
+        # The reset has to come first: it writes parameters, so it needs
+        # CFG_ENABLE still at 0.
         if body_stop.is_set():
-            print("[BODY] stopped - restoring reset.py params before unlocking")
+            _body_restore_after_stop()
+
+        # Only these two mean the parameter exists and we wrote to it.
+        if body_cfg_state in (Cfg_enable.UNLOCKED, Cfg_enable.REFUSED):
             lbody_lock.after(0, lambda: lbody_lock.config(
-                text="Stopped - restoring default parameters...",
-                bootstyle=WARNING,
-            ))
-            try:
-                ok = reset.run_reset()
-            except Exception as e:
-                print(f"[BODY] reset after stop failed: {e}")
-                ok = False
-            if ok:
-                body_result_note = ("Stopped by operator - parameters restored. "
-                                    "Results below may be incomplete.")
-            else:
-                body_result_note = ("Stopped by operator - COULD NOT restore "
-                                    "parameters (check the link).")
+                text="Setting CFG_ENABLE back to 1...", bootstyle=WARNING))
+            if not Cfg_enable.lock():
+                body_result_note = (body_result_note + " COULD NOT set CFG_ENABLE "
+                                    "back to 1 - set it by hand.").strip()
+
+
+def _body_restore_after_stop():
+    """Restore the reset.py parameters after a Stop. Worker thread."""
+    global body_result_note
+    if body_cfg_state not in (Cfg_enable.UNLOCKED, Cfg_enable.MISSING):
+        # Stopped before anything was written, so there is nothing to restore.
+        body_result_note = "Stopped by operator - no test parameters were written."
+        return
+
+    print("[BODY] stopped - restoring reset.py params before unlocking")
+    lbody_lock.after(0, lambda: lbody_lock.config(
+        text="Stopped - restoring default parameters...",
+        bootstyle=WARNING,
+    ))
+    try:
+        ok = reset.run_reset()
+    except Exception as e:
+        print(f"[BODY] reset after stop failed: {e}")
+        ok = False
+    if ok:
+        body_result_note = ("Stopped by operator - parameters restored. "
+                            "Results below may be incomplete.")
+    else:
+        body_result_note = ("Stopped by operator - COULD NOT restore "
+                            "parameters (check the link).")
+
+
+def _body_skip_rest(reason, note):
+    """Mark the three sections after the serial test as skipped. Worker thread."""
+    global body_result_note
+    for widget in (la, lcan, lpwm):
+        widget.after(0, lambda w=widget: w.config(
+            text=f"SKIPPED - {reason}", bootstyle=WARNING, font=(None, 14)))
+    # Plain assignment, no Tk call: body_lock_nav(False) renders this when
+    # the watchdog lifts the lock. Setting the label here instead would
+    # race with that same call clearing it.
+    body_result_note = note
 
 
 def _body_test_sections():
+    global body_cfg_state
 #####*****END CHANGES*****#####
     if body_stop.is_set():
         return
@@ -3216,20 +3281,40 @@ def _body_test_sections():
     # watchdog sees the thread end), so the fix-and-rerun loop is quick.
     if not serial_result:
         print("[BODY] no heartbeat - skipping analog port, CAN and PWM tests")
-        for widget in (la, lcan, lpwm):
-            widget.after(0, lambda w=widget: w.config(
-                text="SKIPPED - needs the serial link",
-                bootstyle=WARNING,
-                font=(None, 14),
-            ))
-        # Plain assignment, no Tk call: body_lock_nav(False) renders this when
-        # the watchdog lifts the lock. Setting the label here instead would
-        # race with that same call clearing it.
-        global body_result_note
-        body_result_note = ("Stopped at the serial test: Fix the link and run "
-                            "Body Test again.")
+        _body_skip_rest("needs the serial link",
+                        "Stopped at the serial test: Fix the link and run "
+                        "Body Test again.")
         return
     #####*****END CHANGES*****#####
+
+    # CFG_ENABLE has to be 0 before ANY parameter is written, so this comes
+    # before the reset below. body_test() puts it back to 1 at the end.
+    ls.after(0, lambda: ls.config(text="Heartbeat received - checking CFG_ENABLE...",
+                                  bootstyle=INFO, font=(None, 14)))
+    try:
+        body_cfg_state = Cfg_enable.unlock()
+    except Exception as e:
+        # It may have been written before the error, so have it put back to 1.
+        print(f"[BODY] CFG_ENABLE check error: {e}")
+        body_cfg_state = Cfg_enable.REFUSED
+
+    if body_cfg_state in (Cfg_enable.REFUSED, Cfg_enable.NO_REPLY):
+        # Every section below writes parameters, and none of them would land.
+        why = ("could not set CFG_ENABLE to 0"
+               if body_cfg_state == Cfg_enable.REFUSED
+               else "no reply to parameter requests")
+        ls.after(0, lambda: ls.config(text=f"Heartbeat received - FAIL: {why}",
+                                      bootstyle=DANGER, font=(None, 14)))
+        _body_skip_rest("parameters cannot be written",
+                        f"Stopped at the CFG_ENABLE check: {why}.")
+        return
+
+    if body_cfg_state == Cfg_enable.MISSING:
+        ls_warn.after(0, lambda: ls_warn.config(
+            text="WARNING: CFG_Script not present", bootstyle=WARNING,
+            font=(None, 14)))
+    if body_stop.is_set():
+        return
 
     #####*****CHANGES*****#####
     # RESET THE PARAMETERS AS SOON AS THERE IS A LINK.
@@ -3310,15 +3395,7 @@ def _body_test_sections():
         lcan.after(0, lambda: lcan.config(text="CAN Test ERROR!", bootstyle=DANGER, font=(None, 14)))
     
     lpwm.after(0, lambda: lpwm.config(text="Running PWM test (Rebooting)...", bootstyle=INFO, font=(None, 14)))
-    #####*****CHANGES*****#####
-    # Last reboot of the run happens inside here. try/finally so the
-    # navigation lock is released even if the PWM test raises - otherwise a
-    # failure here would strand the operator on this page.
-    try:
-        pwm_result = PWM_test.run_pwm_test()
-    finally:
-        body_pwm_done.set()     # body_nav_watch() unlocks within 300 ms
-    #####*****END CHANGES*****#####
+    pwm_result = PWM_test.run_pwm_test()    # last reboot of the run
     if body_stop.is_set():
         return
     status_str = "PASS" if pwm_result[1] else "FAIL"
