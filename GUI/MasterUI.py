@@ -498,12 +498,21 @@ l4, ls = _result_block(0, "SERIAL")
 ls.grid_forget()
 ls_box = ttk.Frame(body_left_container)
 ls_box.grid(row=1, column=0, sticky="nw", padx=(18, 6))
-ls = ScaledLabel(ls_box, text="", bootstyle=SECONDARY, font=(None, 14),
-                 wrap=True, wrap_pad=20)
+ls = ScaledLabel(ls_box, text="", bootstyle=SECONDARY, font=(None, 14))
 ls.pack(anchor="w")
-ls_warn = ScaledLabel(ls_box, text="", bootstyle=WARNING, font=(None, 14),
-                      wrap=True, wrap_pad=20)
+ls_warn = ScaledLabel(ls_box, text="", bootstyle=WARNING, font=(None, 14))
 ls_warn.pack(anchor="w")
+
+
+def _wrap_serial(e):
+    # Wrap to the RESULTS card, like the other result lines. Not wrap=True: that
+    # wraps to the label's parent, and ls_box is only as wide as its text, so
+    # the wrap width collapsed to the 60 px minimum and the text became a column.
+    for lbl in (ls, ls_warn):
+        tk.Misc.configure(lbl, wraplength=max(60, e.width - S(20)))
+
+
+body_left_container.bind("<Configure>", _wrap_serial, add="+")
 l5, la = _result_block(2, "ANALOG PORT")
 l6, lcan = _result_block(4, "CAN")
 l7, lpwm = _result_block(6, "PWM")
