@@ -492,6 +492,18 @@ def _result_block(row, title):
 
 
 l4, ls = _result_block(0, "SERIAL")
+# The serial result gets a second line underneath for the CFG_Script warning,
+# so the PASS stays green and the warning is yellow. Both in one cell, so the
+# four result blocks keep the same spacing.
+ls.grid_forget()
+ls_box = ttk.Frame(body_left_container)
+ls_box.grid(row=1, column=0, sticky="nw", padx=(18, 6))
+ls = ScaledLabel(ls_box, text="", bootstyle=SECONDARY, font=(None, 14),
+                 wrap=True, wrap_pad=20)
+ls.pack(anchor="w")
+ls_warn = ScaledLabel(ls_box, text="", bootstyle=WARNING, font=(None, 14),
+                      wrap=True, wrap_pad=20)
+ls_warn.pack(anchor="w")
 l5, la = _result_block(2, "ANALOG PORT")
 l6, lcan = _result_block(4, "CAN")
 l7, lpwm = _result_block(6, "PWM")

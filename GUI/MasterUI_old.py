@@ -285,6 +285,9 @@ l4 = ttk.Label(body_left_container, text="SERIAL", bootstyle=SECONDARY)
 l4.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
 ls = ttk.Label(body_left_container, text="", bootstyle=SECONDARY, font=(None, 14))
 ls.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
+# Second line under the serial result, so a warning can have its own colour.
+ls_warn = ttk.Label(body_left_container, text="", bootstyle=WARNING, font=(None, 14))
+ls_warn.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
 
 l5 = ttk.Label(body_left_container, text="ANALOG PORT", bootstyle=SECONDARY)
 l5.pack(side=TOP, anchor=W, expand=TRUE, padx=100)
@@ -776,6 +779,7 @@ def body_reset_labels():
     # Empty, not "Waiting for heartbeat": nothing is waiting until Start is
     # pressed. body_start() writes that line itself.
     ls.config(text="", bootstyle=SECONDARY, font=(None, 14))
+    ls_warn.config(text="")
     la.config(text="", bootstyle=SECONDARY)
     lcan.config(text="", bootstyle=SECONDARY)
     lpwm.config(text="", bootstyle=SECONDARY)
@@ -3306,11 +3310,9 @@ def _body_test_sections():
         return
 
     if body_cfg_state == Cfg_enable.MISSING:
-        serial_text = "Heartbeat received - PASS\nWARNING: CFG_Script not present"
-        serial_style = WARNING
-    else:
-        serial_text = "Heartbeat received - PASS"
-        serial_style = SUCCESS
+        ls_warn.after(0, lambda: ls_warn.config(
+            text="WARNING: CFG_Script not present", bootstyle=WARNING,
+            font=(None, 14)))
     if body_stop.is_set():
         return
 
@@ -3336,8 +3338,8 @@ def _body_test_sections():
               "carrying on, the analog port test rewrites what it needs")
     if body_stop.is_set():
         return
-    ls.after(0, lambda: ls.config(text=serial_text, bootstyle=serial_style,
-                                  font=(None, 14)))
+    ls.after(0, lambda: ls.config(text="Heartbeat received - PASS",
+                                  bootstyle=SUCCESS, font=(None, 14)))
     #####*****END CHANGES*****#####
 
     time.sleep(0.5)
