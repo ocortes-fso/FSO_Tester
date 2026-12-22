@@ -397,8 +397,8 @@ PAGE_TITLES = {
     main: "MAIN MENU", Lidar_f: "LIDAR TEST", Mag_f: "MAGNETOMETER TEST",
     Switch_plate_f: "REAR SWITCH PLATE TEST", loom_f: "LOOM TEST",
     molex_f: "6-PIN MOLEX LOOM TEST",
-    Body_f: "BODY TEST", Volt_f: "VOLTAGE TEST", SBUS_f: "IFV SBUS TEST",
-    SBUS_f_INF: "SBUS TEST", Eth_f: "ETHERNET TEST", Arm_f: "ARM TEST",
+    Body_f: "BODY TEST", Volt_f: "VOLTAGE TEST", SBUS_f: "STD SBUS TEST",
+    SBUS_f_INF: "IFV SBUS TEST", Eth_f: "ETHERNET TEST", Arm_f: "ARM TEST",
     PropV2_f: "PROP TEST V2", A06_f: "Cv2_A06 TESTING",
 }
 for _f, _t in PAGE_TITLES.items():
@@ -463,8 +463,8 @@ l2 = _message_page(Lidar_f, "Waiting for Lidar...")
 l1 = _message_page(Mag_f, "Waiting for Magnetometer...")
 l_sw = _message_page(Switch_plate_f, "Plug in Switch Plate to test...")
 l3 = _message_page(Eth_f, "Pinging air unit...")
-l_sbus = _message_page(SBUS_f, "Waiting for IFV SBUS signal...")
-l_sbus_inf = _message_page(SBUS_f_INF, "Waiting for SBUS signal...")
+l_sbus = _message_page(SBUS_f, "Waiting for STD SBUS signal...")
+l_sbus_inf = _message_page(SBUS_f_INF, "Waiting for IFV SBUS signal...")
 
 
 # ==========================================================================
@@ -531,8 +531,8 @@ BODY_START = ttk.Button(body_btns, text="Start Body Test", bootstyle=SUCCESS,
 BODY_STOP = ttk.Button(body_btns, text="Stop Body Test", bootstyle=DANGER,
                        command=M.body_stop_test)
 eth1 = ttk.Button(body_btns, text="Ethernet Test", bootstyle=SECONDARY, command=M.Eth)
-SB1 = ttk.Button(body_btns, text="SBUS Test", bootstyle=SECONDARY, command=M.SBUS_INF)
-SB2 = ttk.Button(body_btns, text="IFV SBUS Test", bootstyle=SECONDARY, command=M.SBUS)
+SB1 = ttk.Button(body_btns, text="IFV SBUS Test", bootstyle=SECONDARY, command=M.SBUS_INF)
+SB2 = ttk.Button(body_btns, text="STD SBUS Test", bootstyle=SECONDARY, command=M.SBUS)
 # Hidden in MasterUI_old too, until it does something.
 Debug = ttk.Button(body_btns, text="Debug Mode", bootstyle=SECONDARY)
 
