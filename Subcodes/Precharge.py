@@ -8,28 +8,11 @@ h = None
 
 #####*****CHANGES*****#####
 # ---------------------------------------------------------------------------
-# PRECHARGE IS DISABLED - hardware fault, PCB is being redesigned
+# Power-up sequence (PRECHARGE is GPIO12, active LOW)
 # ---------------------------------------------------------------------------
-# The precharge circuit on this board does not work, so every line that would
-# energise the precharge path is commented out rather than deleted: the redesign
-# will want them back. PRECHARGE (GPIO12, active LOW) is still claimed and still
-# held at 1 (inactive), because an output parked in the OFF state is safer than
-# a floating pin that could pull the line low on its own.
-#
-# What replaces it: close the FETs, let the bus settle, then confirm it actually
-# came up (> BUS_MIN_VOLTAGE), and open them again if it did not. The monitor is
-# on the OUTPUT of the MOSFETs, so there is nothing to measure before they
-# conduct - a pre-close check is impossible, not merely optional.
-#
-# Be clear about what this does and does not buy: it catches a bus that fails to
-# come up (flat pack, blown fuse, bad FET wiring), but it does nothing about
-# inrush into the ESC bus capacitance, because by the time we can measure
-# anything the inrush has already happened. That protection returns with the
-# redesigned board.
-#
-# When the new board arrives: uncomment the marked lines in START_PRECHARGE and
-# restore the wait-for-bus-voltage loop in the callers (see git history for
-# commit c438af0, which had the correct ordering).
+# START_PRECHARGE, wait for the bus to rise through the precharge resistor,
+# OPEN_FET (closes the MOSFETs), TURN_OFF_PRECHARGE, then confirm the bus with
+# classify_bus_voltage() and open the FETs again if it is not up.
 
 BUS_MIN_VOLTAGE = 22.0  # the bus must reach this once the FETs are closed
 BUS_SETTLE_S = 0.2      # let the bus come up before believing a reading
@@ -101,11 +84,10 @@ def INITIALIZE_SYSTEM():
 
 def START_PRECHARGE():
     """
-    DISABLED - the precharge circuit on this board is faulty.
+    Energise the precharge path (PRECHARGE is active LOW).
 
-    Kept as a no-op rather than removed so the call sites stay intact and the
-    PCB redesign only has to uncomment one line. It deliberately leaves
-    PRECHARGE at 1 (inactive) instead of energising it.
+    The caller must then wait for the bus voltage to rise before closing the
+    FETs - see Hobbywing_Prop_Test.power_up().
     """
     global h
 
@@ -113,17 +95,8 @@ def START_PRECHARGE():
         if h is None:
             raise RuntimeError("GPIO chip not initialized")
 
-        #####*****CHANGES*****#####
-        # Precharge disabled - hardware fault. Uncomment both lines below once
-        # the redesigned board is in, and restore the wait-for-bus-voltage loop
-        # in the callers.
-        #
-        # lgpio.gpio_write(h, PRECHARGE, 0)
-        # print("Precharge on")
-
-        lgpio.gpio_write(h, PRECHARGE, 1)   # held inactive
-        print("Precharge DISABLED (hardware fault) - skipping")
-        #####*****END CHANGES*****#####
+        lgpio.gpio_write(h, PRECHARGE, 0)
+        print("Precharge on")
 
     except Exception as e:
         print(f"PRECHARGE START ERROR: {e}")

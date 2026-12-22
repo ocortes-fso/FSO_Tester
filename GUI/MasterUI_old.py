@@ -2022,7 +2022,7 @@ def a06_power_on():
     a06_idle_note = ""
     a06_stop.clear()
     Manual_PWM_Test.clear_abort()
-    set_a06_state("PRECHARGING", "closing FET, checking bus voltage...")
+    set_a06_state("PRECHARGING", "precharging, waiting for bus voltage...")
     A06_PWR_ON.config(state="disabled")
 
     def worker():

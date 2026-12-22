@@ -112,11 +112,10 @@ PRECHARGE_GOOD_COUNT = 2        # consecutive good reads before we close the FET
 PRECHARGE_POLL_S = 0.2
 
 #####*****CHANGES*****#####
-# Precharge is disabled (faulty hardware, see Precharge.py). The four constants
-# above belong to the wait-for-bus-voltage loop that went with it; they are left
-# here for the PCB redesign. What runs instead is a single bus-voltage check
-# AFTER the FETs close, and these are its knobs. The threshold and the settle
-# time live in Precharge.py so the Arm Test page and this module cannot disagree.
+# The four constants above drive the precharge wait loop in power_up(). After
+# the FETs close there is a second, median bus-voltage check; these are its
+# knobs. Its threshold and settle time live in Precharge.py so the Arm Test page
+# and this module cannot disagree.
 BUS_CHECK_SAMPLES = 5
 BUS_CHECK_INTERVAL_S = 0.05
 #####*****END CHANGES*****#####
@@ -716,26 +715,54 @@ def read_bus_voltage(samples=BUS_CHECK_SAMPLES):
 
 def power_up():
     """
-    Close the FETs, then confirm the bus actually came up.
+    Precharge, close the FETs, then confirm the bus is up.
 
-    #####*****CHANGES*****#####
-    The precharge circuit is faulty and disabled (see Precharge.py), and the
-    battery monitor sits on the OUTPUT of the MOSFETs - it reads roughly nothing
-    until they conduct. So there is no pre-close check to make: close them, let
-    the bus settle, read it, and open them again if it did not reach
+    Charge the bus capacitance through the precharge resistor first, wait until
+    the bus reaches PRECHARGE_MIN_VOLTAGE (PRECHARGE_GOOD_COUNT consecutive
+    reads), only then close the FETs and take the resistor out of the path.
+    Finally a median read through the closed FETs must reach
     Precharge.BUS_MIN_VOLTAGE.
 
     Raises RuntimeError whose message is written for the operator - the GUI puts
     it straight on screen - and leaves the FETs open on any failure.
     """
     Precharge.INITIALIZE_SYSTEM()
-    Precharge.START_PRECHARGE()         # no-op while precharge is disabled
+    Precharge.START_PRECHARGE()
 
-    if stop_requested():
-        Precharge.CLOSE_FET()
-        raise RuntimeError("aborted before power up")
+    deadline = time.monotonic() + PRECHARGE_TIMEOUT_S
+    good = 0
 
-    print("[POWER UP] closing FETs")
+    while True:
+        if stop_requested():
+            Precharge.CLOSE_FET()
+            Precharge.TURN_OFF_PRECHARGE()
+            raise RuntimeError("aborted during precharge")
+
+        with _i2c_lock:
+            volts = Batt_monitor.read_battery_voltage()
+
+        if volts is not None and volts >= PRECHARGE_MIN_VOLTAGE:
+            good += 1
+            print(f"[PRECHARGE] bus {volts:.2f} V OK ({good}/{PRECHARGE_GOOD_COUNT})")
+            if good >= PRECHARGE_GOOD_COUNT:
+                break
+        else:
+            good = 0
+            shown = _fmt_num(volts, 2) or "no reading"
+            print(f"[PRECHARGE] bus {shown} V, waiting")
+
+        if time.monotonic() >= deadline:
+            # Never close the FETs on a bus that did not come up.
+            Precharge.CLOSE_FET()
+            Precharge.TURN_OFF_PRECHARGE()
+            raise RuntimeError(
+                f"precharge did not reach {PRECHARGE_MIN_VOLTAGE:.0f} V in "
+                f"{PRECHARGE_TIMEOUT_S:g} s - check the pack and the precharge resistor"
+            )
+
+        time.sleep(PRECHARGE_POLL_S)
+
+    print("[POWER UP] precharge complete, closing FETs")
     Precharge.OPEN_FET()
     Precharge.TURN_OFF_PRECHARGE()
 
@@ -752,7 +779,6 @@ def power_up():
         raise RuntimeError(message)
 
     print(f"[POWER UP] bus {message} - live")
-    #####*****END CHANGES*****#####
 
 
 def power_down():
