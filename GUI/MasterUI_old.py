@@ -2609,25 +2609,25 @@ def Eth():
 # --- Functions ---
 
 def INF_SBUS_run_test():
-    l_sbus_inf.after(0, lambda: l_sbus_inf.config(text="Scanning for SBUS signal...", bootstyle=INFO, font=(None, 24, 'bold')))
+    l_sbus_inf.after(0, lambda: l_sbus_inf.config(text="Scanning for IFV SBUS signal...", bootstyle=INFO, font=(None, 24, 'bold')))
     if INF_sbus_stop.is_set():
         return
     result = INF_SBUS.test_sbus() 
     if INF_sbus_stop.is_set():
         return
     l_sbus_inf.after(0, lambda: l_sbus_inf.config(
-        text="SBUS Signal Detected - PASS" if result else "No SBUS Signal - FAIL", 
+        text="IFV SBUS Signal Detected - PASS" if result else "No IFV SBUS Signal - FAIL", 
         bootstyle=SUCCESS if result else DANGER, 
         font=(None, 24, 'bold')))
 
 def SBUS_run_test():
-    l_sbus.after(0, lambda: l_sbus.config(text="Scanning for SBUS signal...", bootstyle=INFO, font=(None, 24, 'bold')))
+    l_sbus.after(0, lambda: l_sbus.config(text="Scanning for STD SBUS signal...", bootstyle=INFO, font=(None, 24, 'bold')))
     if sbus_stop.is_set():
         return
     result = SBUS_test.test_sbus()
     if sbus_stop.is_set():
         return
-    l_sbus.after(0, lambda: l_sbus.config(text="IFV SBUS Signal Detected - PASS" if result else "No IFV SBUS Signal - FAIL", bootstyle=SUCCESS if result else DANGER, font=(None, 24, 'bold')))
+    l_sbus.after(0, lambda: l_sbus.config(text="STD SBUS Signal Detected - PASS" if result else "No STD SBUS Signal - FAIL", bootstyle=SUCCESS if result else DANGER, font=(None, 24, 'bold')))
 
 def update_mag():
     global mag_after_id
