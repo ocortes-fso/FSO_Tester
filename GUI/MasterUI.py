@@ -917,7 +917,7 @@ propv2_title = ScaledLabel(propv2_btns, text="PROP TEST V2", bootstyle=PRIMARY,
                            font=(None, 20, "bold"))
 propv2_title.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
-PV2_PRECHARGE = ttk.Button(propv2_btns, text="Power On (FET)", style="PropIdle.TButton",
+PV2_PRECHARGE = ttk.Button(propv2_btns, text="Power On", style="PropIdle.TButton",
                            command=M.propv2_precharge)
 PV2_POWEROFF = ttk.Button(propv2_btns, text="Power Off", style="PropIdle.TButton",
                           command=M.propv2_power_off)
